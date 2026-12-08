@@ -129,8 +129,8 @@ public class RobotFatherService {
             // 构建会话（私聊）
             Conversation conversation = new Conversation();
             conversation.setType(0); // 私聊
-            // 欢迎语发送到 AI line（默认 2）：用户看到欢迎语后可接着在 line 2
-            // 与机器人单聊（控制面板：管理命令），AI 对话在群聊（line 2）进行。
+            // 欢迎语发送到配置的 line（botfather.aiLine，默认 0=普通私聊线路）。
+            // 需要把欢迎语落到 AI line（例如 line 2）的部署可显式配置。
             conversation.setLine(botFatherConfig.getAiLine());
             conversation.setTarget(userId); // 发送给创建者
 

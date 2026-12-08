@@ -29,9 +29,9 @@ public class BotFatherConfig {
     // 每个用户最大机器人数量（默认1）
     private int maxRobotsPerUser = 1;
 
-    // AI消息使用的line（默认2，普通消息line为0，朋友圈为1）
-    // 欢迎语发送到此线路，用户可接着在 line 2 与机器人交互（控制面板）
-    private int aiLine = 2;
+    // AI消息使用的line（默认0=普通私聊线路，与旧版行为一致；朋友圈为1，AI会话常用2）
+    // 欢迎语发送到此线路；需要把欢迎语落到 AI line 的部署可显式配置为 2
+    private int aiLine = 0;
 
     // Getters and Setters
 
