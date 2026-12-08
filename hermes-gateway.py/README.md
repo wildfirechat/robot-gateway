@@ -7,7 +7,7 @@
 - **双向消息桥接**：接收野火 IM 用户/群组消息，并将 Hermes 的回复发送回去。
 - **自动重连**：通过固定间隔自动重连 `robot-gateway`（间隔可配置）。
 - **访问控制（fail-closed）**：私聊按 `WILDFIRE_ALLOWED_USERS` + 机器人 owner（或 `WILDFIRE_ALLOW_ALL_USERS`）；群聊按 `WILDFIRE_ALLOWED_GROUPS` + 可选群成员白名单；未配置白名单时默认拒绝（不会因为 `getProfile` 失败而放行所有人）。
-- **群聊默认仅 @ 触发**：`?`/帮助关键词触发必须显式开启 `WILDFIRE_GROUP_KEYWORD_TRIGGERS`；引用机器人消息也算触发，`/approve` 在有待审批时无需 @。
+- **群聊默认仅 @ 触发**：`?`/帮助关键词触发必须显式开启 `WILDFIRE_GROUP_KEYWORD_TRIGGERS`；插件会先去掉命令前的机器人 @ 提及，因此 `@机器人 /approve` 能按命令处理。
 - **限流**：按发送者、按群组的滑动窗口限流（可配置，0 关闭）。
 - **入站媒体安全下载**：消息里的 `mediaUrl` 先经 SSRF 策略校验（scheme/凭据/主机白名单/DNS 解析/重定向逐跳）再下载到 Hermes 缓存，Agent 拿到的是本地文件路径。
 - **媒体支持**：文本、图片、语音、文件和视频消息（出站文件会先通过 `robot-gateway` 上传）。
@@ -159,12 +159,12 @@ WILDFIRE_REQUEST_TIMEOUT=30.0
 
 ### 群聊中的命令与授权确认（`/approve`）
 
-Hermes 执行危险命令前会发一条审批提示：`Hermes wants to run a command that needs your OK`，并要求回复 `/approve` 或 `/deny`。群聊里按下面的方式回复即可：
+Hermes 执行危险命令前会发一条审批提示：`Hermes wants to run a command that needs your OK`，并要求回复 `/approve` 或 `/deny`。群聊里**必须 @ 当前机器人**，且命令要和 @ 放在同一条消息里：
 
-- **@ 机器人 + 命令**：`@机器人 /approve` 会先去掉机器人自己的 @提及，再按 `/approve` 命令处理；不会被当成普通聊天文本。
-- **引用回复**：引用（回复）机器人的审批消息并发送 `/approve` / `/deny`，即使不 @ 也算“在对机器人说话”。
-- **直接发 `/approve`**：仅当该群当前确实有等待中的审批请求时才受理；没有待审批请求时静默忽略（避免多机器人群里所有机器人一起回“没有待审批”）。
-- 其他斜杠命令（`/new`、`/model` 等）在群里仍需 @ 机器人或引用机器人的消息，避免多机器人群里所有机器人同时响应同一条命令。
+- **正确写法**：`@机器人 /approve`、`@机器人 /deny`、`@机器人 /approve all`。
+- 插件会先去掉命令前的机器人 @提及，只把 `/approve` / `/deny` 交给 Hermes，这样 Hermes 才会把它识别为命令；**@ 校验仍然严格按消息的 @ 元数据执行**，去掉文本里的 @ 不会放宽准入。
+- 不 @ 直接发 `/approve`，或只引用审批消息而不 @，都不会受理，按群聊 mention-only 策略忽略。
+- 其他斜杠命令同理：`@机器人 /new`、`@机器人 /model ...`。
 
 ### 入站媒体
 

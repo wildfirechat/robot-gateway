@@ -23,7 +23,6 @@ from hermes_wildfire.media import (
 )
 from hermes_wildfire.media_policy import MediaUrlError, MediaUrlPolicy, redact_url
 from hermes_wildfire.message import (
-    APPROVAL_COMMANDS,
     CONTENT_TYPE_STREAMING_GENERATED,
     CONTENT_TYPE_STREAMING_GENERATING,
     CONTENT_TYPE_TYPING,
@@ -40,9 +39,6 @@ from hermes_wildfire.message import (
     extract_message_text,
     infer_message_type,
     is_group_conversation,
-    is_mention,
-    is_reply_to_bot,
-    leading_slash_command,
     parse_target,
     should_respond_to_group,
     strip_bot_mention,
@@ -315,14 +311,6 @@ class WildfireAdapter(BasePlatformAdapter):
             )
             return
 
-        source = build_session_source(
-            self.build_source,
-            sender=sender,
-            conv=conv,
-            message_id=message_id,
-            robot_id=self.wf_config.robot_id,
-        )
-
         # Group filtering: mention-only by default; ?/help-keyword triggers are
         # opt-in via WILDFIRE_GROUP_KEYWORD_TRIGGERS.
         if is_group:
@@ -339,27 +327,10 @@ class WildfireAdapter(BasePlatformAdapter):
                 if self._robot_display_name
                 else (),
             )
-            addressed = is_mention(
-                self.wf_config.robot_id, payload
-            ) or is_reply_to_bot(self.wf_config.robot_id, payload)
-            command = leading_slash_command(text)
-            if not addressed and command in APPROVAL_COMMANDS:
-                # The approval prompt tells the user to "Reply /approve" — it
-                # does not ask for an @mention. Admit that bare form while an
-                # approval is actually pending for this chat, so a group reply
-                # can unblock the agent (and bots without a pending approval
-                # stay silent in multi-bot groups).
-                pending = self._has_pending_approval(source)
-                if pending is not False:
-                    addressed = True
-                    logger.info(
-                        "Wildfire group approval command admitted without mention "
-                        "(chat=%s sender=%s command=/%s pending=%s)",
-                        chat_id,
-                        sender_id,
-                        command,
-                        pending,
-                    )
+            # Group admission stays strictly mention-only: the user must
+            # @ this robot (the payload mention is checked below). Stripping
+            # the literal "@机器人 " from the text only makes the command
+            # recognizable; it never bypasses the mention requirement.
             if not should_respond_to_group(
                 text,
                 self.wf_config.robot_id,
@@ -367,7 +338,6 @@ class WildfireAdapter(BasePlatformAdapter):
                 self.wf_config.require_mention,
                 self.wf_config.help_keywords,
                 keyword_triggers=self.wf_config.group_keyword_triggers,
-                addressed=addressed,
             ):
                 logger.debug(
                     "Wildfire group message ignored (no mention): %s",
@@ -400,6 +370,14 @@ class WildfireAdapter(BasePlatformAdapter):
             if cached is not None:
                 media_urls = [cached[0]]
                 media_types = [cached[1]]
+
+        source = build_session_source(
+            self.build_source,
+            sender=sender,
+            conv=conv,
+            message_id=message_id,
+            robot_id=self.wf_config.robot_id,
+        )
 
         event = build_message_event(
             MessageEvent,
@@ -451,32 +429,6 @@ class WildfireAdapter(BasePlatformAdapter):
     def _is_dm_allowed(self, sender_id: str) -> bool:
         """Live DM verdict re-checked by Hermes when no env allowlist exists."""
         return self._access.is_dm_allowed(str(sender_id or ""))
-
-    def _has_pending_approval(self, source: Any) -> bool | None:
-        """Whether *source*'s chat currently blocks on an exec approval.
-
-        Returns ``None`` when Hermes' approval store or session-key helper is
-        unavailable (e.g. outside a running gateway). Callers treat ``None`` as
-        "unknown" and admit the approval command rather than silently dropping
-        the user's reply.
-        """
-        try:
-            from tools.approval import has_blocking_approval
-        except Exception:  # noqa: BLE001 - plugin must import outside Hermes too
-            logger.debug("tools.approval unavailable; cannot check pending approvals")
-            return None
-        try:
-            session_key = self._source_session_key(source)
-        except Exception:  # noqa: BLE001 - duck-typed test adapters
-            logger.debug(
-                "Cannot derive Wildfire session key for approval check", exc_info=True
-            )
-            return None
-        try:
-            return bool(has_blocking_approval(session_key))
-        except Exception:  # noqa: BLE001
-            logger.debug("has_blocking_approval failed", exc_info=True)
-            return None
 
     # ------------------------------------------------------------------
     # Sending

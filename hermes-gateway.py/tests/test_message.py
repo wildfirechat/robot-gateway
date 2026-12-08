@@ -1,5 +1,4 @@
 from hermes_wildfire.message import (
-    APPROVAL_COMMANDS,
     CONTENT_TYPE_FILE,
     CONTENT_TYPE_IMAGE,
     CONTENT_TYPE_STREAMING_GENERATED,
@@ -22,10 +21,7 @@ from hermes_wildfire.message import (
     build_video_payload,
     extract_mention_targets,
     extract_message_text,
-    extract_quote,
     is_mention,
-    is_reply_to_bot,
-    leading_slash_command,
     parse_target,
     should_respond_to_group,
     strip_bot_mention,
@@ -272,72 +268,36 @@ def test_strip_bot_mention_requires_boundary():
     )
 
 
-def test_strip_bot_mention_removes_mid_sentence_mention():
+def test_strip_bot_mention_keeps_prose_mentions():
     payload = {"mentionedType": 1, "mentionedTarget": ["robot1"]}
+    # Only mention-prefixed commands are rewritten; normal prose is untouched.
     assert (
         strip_bot_mention("请 @机器人 帮忙总结", payload, "robot1", bot_names=("机器人",))
-        == "请 帮忙总结"
+        == "请 @机器人 帮忙总结"
+    )
+    assert (
+        strip_bot_mention("@机器人 你好", payload, "robot1", bot_names=("机器人",))
+        == "@机器人 你好"
     )
 
 
-def test_leading_slash_command():
-    assert leading_slash_command("/approve") == "approve"
-    assert leading_slash_command("  /deny all") == "deny"
-    assert leading_slash_command("/Approve@robot1") == "approve"
-    assert leading_slash_command("@机器人 /approve") is None
-    assert leading_slash_command("hello /approve") is None
-    assert leading_slash_command("/etc/passwd") is None
-    assert leading_slash_command("") is None
+def test_strip_bot_mention_handles_multiple_leading_mentions():
+    payload = {"mentionedType": 1, "mentionedTarget": ["robot1"]}
+    assert (
+        strip_bot_mention(
+            "@张三 @机器人 /approve", payload, "robot1", bot_names=("机器人",)
+        )
+        == "/approve"
+    )
 
 
-def test_approval_command_set_is_exact():
-    assert "approve" in APPROVAL_COMMANDS
-    assert "deny" in APPROVAL_COMMANDS
-    assert "new" not in APPROVAL_COMMANDS
-
-
-def _quote_payload(sender_id: str, text: str = "/approve") -> dict:
-    import base64
-    import json
-
-    quote = json.dumps(
-        {"quote": {"u": 123, "i": sender_id, "n": "Hermes", "d": "原文摘要"}}
-    ).encode()
-    return {
-        "type": 1,
-        "searchableContent": text,
-        "binaryContent": base64.b64encode(quote).decode(),
-    }
-
-
-def test_extract_quote_decodes_binary_content():
-    quote = extract_quote(_quote_payload("robot1"))
-    assert quote is not None
-    assert quote["i"] == "robot1"
-    assert quote["u"] == 123
-
-
-def test_extract_quote_decodes_base64ed_data():
-    payload = _quote_payload("robot1")
-    payload["base64edData"] = payload.pop("binaryContent")
-    assert extract_quote(payload)["i"] == "robot1"
-
-
-def test_extract_quote_tolerates_garbage():
-    assert extract_quote({"binaryContent": "not-base64!!!"}) is None
-    assert extract_quote({"binaryContent": "e30="}) is None  # "{}"
-    assert extract_quote({}) is None
-
-
-def test_is_reply_to_bot():
-    assert is_reply_to_bot("robot1", _quote_payload("robot1"))
-    assert not is_reply_to_bot("robot1", _quote_payload("someone-else"))
-    assert not is_reply_to_bot("robot1", {"type": 1, "searchableContent": "/approve"})
-
-
-def test_group_addressed_bypasses_mention_gate():
+def test_group_command_without_mention_is_still_rejected():
     payload = {"mentionedType": 0}
     assert not should_respond_to_group("/approve", "robot1", payload, True, [])
     assert should_respond_to_group(
-        "/approve", "robot1", payload, True, [], addressed=True
+        "/approve",
+        "robot1",
+        {"mentionedType": 1, "mentionedTarget": ["robot1"]},
+        True,
+        [],
     )
