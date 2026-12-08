@@ -1,0 +1,45 @@
+{
+  "name": "@wildfirechat/pi-wildfire",
+  "version": "0.1.0",
+  "description": "Wildfire IM bridge for the Pi coding agent (pi.dev)",
+  "license": "MIT",
+  "author": "Wildfire IM Team",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wildfirechat/robot-gateway.git"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./app": "./dist/app.js"
+  },
+  "bin": {
+    "pi-wildfire": "./dist/main.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "deploy"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "check:sdk": "node scripts/check-sdk.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "start": "node dist/main.js",
+    "prepublishOnly": "npm run build && npm run check:sdk"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@wildfirechat/robot-gateway-client-sdk": "file:../client.js",
+    "@wildfirechat/server-sdk": "^1.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "typescript": "^5.9.3",
+    "ws": "^8.16.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

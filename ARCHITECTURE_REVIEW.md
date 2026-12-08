@@ -11,7 +11,7 @@
 
 > 野火IM机器人服务需要与 IM 服务通过 HTTP 直接通信，要求机器人部署在 IM 服务可达的地址（同内网或公网 IP）。本网关把 **HTTP/RobotService 接口转换为 WebSocket 接口**，让机器人客户端可以位于任意内网，通过 WebSocket 长连接与 IM 服务双向沟通，同时不暴露 IM 服务的内部细节。
 
-项目还附带了一套完整的**机器人生态**：多语言客户端 SDK（Java/JS/Go）、多个 AI 平台对接插件（DSH、OpenClaw、Hermes、cc-connect）、以及类 Telegram BotFather 的**机器人工厂**（用户通过聊天命令自助创建机器人）。
+项目还附带了一套完整的**机器人生态**：多语言客户端 SDK（Java/JS/Go）、多个 AI 平台对接插件（DSH、Pi、OpenClaw、Hermes、cc-connect）、以及类 Telegram BotFather 的**机器人工厂**（用户通过聊天命令自助创建机器人）。
 
 ---
 
@@ -83,6 +83,7 @@
 |------|------|--------|----------|------|
 | DSH 渠道插件 | `dsh-plugin.js/` | TypeScript / Cordis 插件 | DeepSeek Harness（`dsh web`） | 会话隔离、流式回复、卡片更新、工作目录绑定（/cwd）、白名单、模型选择 |
 | OpenClaw 频道插件 | `openclaw-plugin.js/` | TypeScript / OpenClaw 插件 | OpenClaw | 会话隔离、文件上传、流式回复（**README 推荐使用**） |
+| Pi 桥接 | `pi-plugin.js/` | TypeScript / 独立常驻进程（Pi SDK `AgentSession`） | Pi coding agent（pi.dev） | 会话隔离、流式回复、群上下文、图片/文件媒体、fail-closed 白名单、命令 |
 | Hermes 平台适配器 | `hermes-gateway.py/` | Python / Hermes 平台插件 | Hermes Agent | 双向桥接、draft streaming、输入提示、消息去重、会话隔离 |
 | cc-connect 桥接 | `cc-connect-plugin.js/` | Node.js | cc-connect Bridge Server（→ Claude Code） | Bridge 协议双向转发、reply_stream 流式帧 |
 | OpenClaw 适配器（JS 版） | `openclaw-adapter.js/` | Node.js | OpenClaw Gateway | 早期 JS 版实现（含 config/session/filter 结构） |
@@ -191,6 +192,7 @@
                      │  │  • openclaw-plugin.js / openclaw-adapter →   │   │
                      │  │    OpenClaw                                 │   │
                      │  │  • hermes-gateway.py → Hermes Agent          │   │
+                     │  │  • pi-plugin.js → Pi coding agent            │   │
                      │  │  • cc-connect-plugin.js → cc-connect         │   │
                      │  └─────────────────────────────────────────────┘   │
                      └────────────────────────────────────────────────────┘

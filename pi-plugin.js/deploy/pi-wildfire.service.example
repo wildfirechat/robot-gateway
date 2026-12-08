@@ -1,0 +1,21 @@
+[Unit]
+Description=Wildfire IM x Pi bridge
+Documentation=https://github.com/wildfirechat/robot-gateway/blob/main/pi-plugin.js/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/pi-wildfire
+# 所有 WILDFIRE_* 配置写在这里（chmod 600），格式为 KEY=VALUE 一行一个
+EnvironmentFile=/etc/pi-wildfire/env
+ExecStart=/usr/bin/node /opt/pi-wildfire/dist/main.js
+Restart=on-failure
+RestartSec=10
+# 退出码 2 = 配置错误，重启没有意义；1 = 启动失败（鉴权/Pi 运行时），可重试
+RestartPreventExitStatus=2
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
