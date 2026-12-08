@@ -33,6 +33,8 @@
 3. 已部署可访问的 [robot-gateway](https://github.com/wildfirechat/robot-gateway)（默认端口 `8884`）。
 4. 已在野火 IM 中创建机器人，并拿到 `robot_id` 和 `robot_secret`。
 
+> 兼容性：已适配 Hermes 0.21.6+ 的平台适配器 `connect(is_reconnect=...)` 契约，同时保留旧版无参 `connect()` 的兼容；最新在 **Hermes v0.23.6** 上复核。
+
 ## 安装
 
 ### 方式一：目录插件（开发推荐）

@@ -115,6 +115,7 @@ gateway_pkg = types.ModuleType("gateway")
 gateway_config_mod = types.ModuleType("gateway.config")
 gateway_config_mod.Platform = _Platform
 gateway_config_mod.HomeChannel = _HomeChannel
+gateway_config_mod.PlatformConfig = object
 gateway_pkg.config = gateway_config_mod
 
 gateway_platforms_pkg = types.ModuleType("gateway.platforms")

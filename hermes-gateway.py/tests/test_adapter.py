@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import types
 from typing import Any
 
 import pytest
@@ -410,3 +412,48 @@ async def test_group_unmentioned_deny_is_still_dropped(adapter):
     )
 
     assert received == []
+
+
+# ---------------------------------------------------------------------------
+# Hermes platform-adapter contract
+# ---------------------------------------------------------------------------
+
+
+def test_connect_signature_matches_hermes_contract():
+    """Hermes >= 0.21.6 calls ``connect(is_reconnect=...)`` on every (re)connect."""
+    params = inspect.signature(WildfireAdapter.connect).parameters
+    assert "is_reconnect" in params
+    param = params["is_reconnect"]
+    assert param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert param.default is False
+    # The streaming probe also gained a per-chat argument; keep the override in sync.
+    assert "chat_id" in inspect.signature(WildfireAdapter.supports_draft_streaming).parameters
+
+
+@pytest.mark.asyncio
+async def test_connect_accepts_is_reconnect_kwarg(adapter, monkeypatch):
+    class FakeGatewayClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def start(self):
+            return types.SimpleNamespace(success=True, code=0, message="")
+
+        async def send_request(self, method, params):
+            return _FakeResponse(
+                {
+                    "code": 0,
+                    "msg": "success",
+                    "result": {
+                        "code": 0,
+                        "msg": "success",
+                        "result": {"owner": "owner1", "displayName": "机器人"},
+                    },
+                }
+            )
+
+    monkeypatch.setattr("hermes_wildfire.adapter.RobotGatewayClient", FakeGatewayClient)
+
+    assert await adapter.connect(is_reconnect=True) is True
+    assert adapter._owner_id == "owner1"
+    assert adapter._robot_display_name == "机器人"

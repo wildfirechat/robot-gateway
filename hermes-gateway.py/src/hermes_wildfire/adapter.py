@@ -8,7 +8,7 @@ import mimetypes
 import os
 from typing import Any, Dict, Optional
 
-from gateway.config import HomeChannel, Platform
+from gateway.config import HomeChannel, Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
 from gateway.platforms.helpers import MessageDeduplicator
 
@@ -108,7 +108,14 @@ class WildfireAdapter(BasePlatformAdapter):
     # Connection lifecycle
     # ------------------------------------------------------------------
 
-    async def connect(self) -> bool:
+    async def connect(self, *, is_reconnect: bool = False) -> bool:
+        """Connect to the Wildfire robot-gateway.
+
+        ``is_reconnect`` is part of the Hermes platform-adapter contract (the
+        reconnect watcher always passes it) and is intentionally ignored here:
+        RobotGatewayClient owns its own WebSocket reconnect loop and the
+        gateway keeps no server-side offline queue to preserve.
+        """
         error = self.wf_config.validate()
         if error:
             logger.error("Wildfire config invalid: %s", error)
@@ -438,8 +445,13 @@ class WildfireAdapter(BasePlatformAdapter):
         self,
         chat_type: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        chat_id: Optional[str] = None,
     ) -> bool:
-        """Advertise streaming support via Wildfire IM streaming text types."""
+        """Advertise streaming support via Wildfire IM streaming text types.
+
+        ``chat_id`` mirrors the current Hermes per-chat capability probe; the
+        adapter supports draft streaming for every Wildfire chat.
+        """
         return True
 
     def prefers_fresh_final_streaming(
