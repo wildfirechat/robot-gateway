@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -37,6 +38,10 @@ TYPING_FILE = 4
 CONVERSATION_TYPE_SINGLE = 0
 CONVERSATION_TYPE_GROUP = 1
 CONVERSATION_TYPE_CHANNEL = 2
+
+# Gateway control commands that answer an exec-approval prompt. They are the
+# only commands admitted without an @mention (see should_respond_to_group).
+APPROVAL_COMMANDS = frozenset({"approve", "deny"})
 
 # Media types for MessagePayload.mediaType
 MEDIA_TYPE_IMAGE = 1
@@ -198,14 +203,157 @@ def is_group_conversation(conv: dict[str, Any]) -> bool:
     return conv.get("type") in (CONVERSATION_TYPE_GROUP, CONVERSATION_TYPE_CHANNEL)
 
 
+def extract_mention_targets(payload: dict[str, Any]) -> list[str]:
+    """Return the user IDs in ``payload``'s @mention metadata.
+
+    Wildfire clients put the list under ``mentionedTarget`` (singular); the
+    server SDK and some gateways emit ``mentionedTargets`` (plural). Accept
+    both, plus a comma/space-separated string, so a mention is never missed
+    because of a field-name mismatch.
+    """
+    raw = payload.get("mentionedTarget")
+    if raw is None:
+        raw = payload.get("mentionedTargets")
+    if raw is None:
+        raw = payload.get("mentioned_target")
+    if isinstance(raw, str):
+        raw = [part for part in re.split(r"[,\s]+", raw) if part]
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    return [str(item) for item in raw if str(item).strip()]
+
+
 def is_mention(robot_id: str, payload: dict[str, Any]) -> bool:
     """Return True if the message mentions the robot."""
     mentioned_type = payload.get("mentionedType", 0)
     if mentioned_type == 2:  # mention all
         return True
-    if mentioned_type == 1 and robot_id in payload.get("mentionedTarget", []):
-        return True
-    return False
+    return mentioned_type == 1 and str(robot_id) in extract_mention_targets(payload)
+
+
+def extract_quote(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Decode the quoted-message metadata a Wildfire client puts in the payload.
+
+    Reply/quote info is base64-encoded JSON in ``binaryContent`` (the
+    robot-gateway exposes it as ``base64edData``): ``{"quote": {"u", "i",
+    "n", "d"}}`` where ``i`` is the quoted message's sender ID. Returns the
+    inner quote dict, or None when the payload carries no quote.
+    """
+    # Only text messages carry quote metadata; other types put raw media bytes
+    # in binaryContent, which must not be decoded as JSON on every message.
+    if payload.get("type") != CONTENT_TYPE_TEXT:
+        return None
+    raw = (
+        payload.get("binaryContent")
+        or payload.get("base64edData")
+        or payload.get("localBinaryContent")
+    )
+    if not raw:
+        return None
+    try:
+        if isinstance(raw, str):
+            data = base64.b64decode(raw)
+        elif isinstance(raw, (bytes, bytearray)):
+            data = bytes(raw)
+        else:
+            data = bytes(raw)
+        text = data.decode("utf-8", errors="ignore")
+        # Clients may append trailing bytes; the JSON object ends at the last '}'.
+        end = text.rfind("}")
+        if end < 0:
+            return None
+        obj = json.loads(text[: end + 1])
+        if not isinstance(obj, dict):
+            return None
+        quote = obj.get("quote", obj)
+        if not isinstance(quote, dict) or not quote:
+            return None
+        return quote
+    except Exception:  # noqa: BLE001 - malformed quote must never drop the message
+        logger.debug("Failed to decode Wildfire quote metadata", exc_info=True)
+        return None
+
+
+def is_reply_to_bot(robot_id: str, payload: dict[str, Any]) -> bool:
+    """Return True when this message quotes/replies to one of the robot's messages.
+
+    Replying to the bot is how users answer its exec-approval prompt (the
+    prompt says "Reply /approve"), so it must count as being addressed even
+    without an @mention.
+    """
+    quote = extract_quote(payload)
+    if not quote:
+        return False
+    sender = quote.get("i") or quote.get("sender") or quote.get("from")
+    return bool(sender) and str(sender) == str(robot_id)
+
+
+_MENTION_PREFIX_RE = re.compile(r"^\s*(?:@\S+\s+)+")
+
+
+def strip_bot_mention(
+    text: str,
+    payload: dict[str, Any],
+    robot_id: str,
+    bot_names: tuple[str, ...] | list[str] = (),
+) -> str:
+    """Remove the robot's own @mention from an inbound group message.
+
+    Wildfire clients put the mention literally in ``searchableContent``
+    (``"@机器人 /approve"``), and Hermes' command parser only recognizes a
+    slash command when the text *starts* with ``/``. Without this rewrite
+    ``/approve`` after an @mention is treated as ordinary chat text and the
+    pending exec approval never resolves.
+
+    Only the robot's own mention is removed (display name from ``getProfile``
+    and the raw robot ID). When the display name is unknown, a narrow fallback
+    strips leading @token(s) only if what remains is a slash command.
+    """
+    if not text or not is_mention(robot_id, payload):
+        return text
+
+    names = [str(name).strip() for name in (*bot_names, robot_id) if str(name).strip()]
+    cleaned = text
+    for name in names:
+        # Require a boundary so "@机器人" does not eat a prefix of "@机器人助手".
+        cleaned = re.sub(
+            rf"@{re.escape(name)}(?=\s|$|[/，,。.!！?？:：])",
+            "",
+            cleaned,
+        )
+    if cleaned != text:
+        cleaned = cleaned.lstrip()
+        if not cleaned.strip():
+            # A bare "@机器人" ping has no text left; keep the original so the
+            # turn still carries something instead of an empty message.
+            return text
+        return re.sub(r"[ \t]{2,}", " ", cleaned)
+
+    # Unknown display name (getProfile failed or the text uses an alias): only
+    # rewrite the mention-prefixed command form, never ordinary prose.
+    match = _MENTION_PREFIX_RE.match(text)
+    if match:
+        rest = text[match.end() :]
+        if rest.lstrip().startswith("/"):
+            return rest.lstrip()
+    return text
+
+
+def leading_slash_command(text: str) -> str | None:
+    """Return the command name when *text* starts with ``/cmd`` (else None).
+
+    Mirrors ``MessageEvent.get_command`` so the adapter can recognize
+    commands before Hermes does (mention gating happens first).
+    """
+    stripped = (text or "").lstrip()
+    if not stripped.startswith("/"):
+        return None
+    token = stripped.split(maxsplit=1)[0][1:].split("@", 1)[0].lower()
+    # Like MessageEvent.get_command: a slash token containing "/" is a path,
+    # not a command (e.g. "/etc/passwd").
+    if "/" in token:
+        return None
+    return token or None
 
 
 def should_respond_to_group(
@@ -215,16 +363,19 @@ def should_respond_to_group(
     require_mention: bool,
     help_keywords: list[str],
     keyword_triggers: bool = False,
+    addressed: bool = False,
 ) -> bool:
     """Apply group chat filtering rules.
 
     Default behaviour is **mention-only**: a group message must mention the
-    robot. ``keyword_triggers`` (``WILDFIRE_GROUP_KEYWORD_TRIGGERS``) explicitly
-    re-enables the legacy "? / help keyword" triggers, which fire without an
-    @mention and are therefore opt-in. ``require_mention=False`` still means
-    "answer every group message" (explicit opt-out).
+    robot, quote one of its messages, or be explicitly marked as addressed by
+    the caller (e.g. a pending approval command). ``keyword_triggers``
+    (``WILDFIRE_GROUP_KEYWORD_TRIGGERS``) explicitly re-enables the legacy
+    "? / help keyword" triggers, which fire without an @mention and are
+    therefore opt-in. ``require_mention=False`` still means "answer every
+    group message" (explicit opt-out).
     """
-    if is_mention(robot_id, payload):
+    if addressed or is_mention(robot_id, payload):
         return True
     if not require_mention:
         return True

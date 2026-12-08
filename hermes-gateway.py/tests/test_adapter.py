@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import sys
+import types
 from typing import Any
 
 import pytest
@@ -281,3 +285,188 @@ async def test_group_message_ignored_outside_allowlisted_group(adapter):
         )
     )
     assert received == []
+
+
+# ---------------------------------------------------------------------------
+# Group @mention normalization and exec-approval replies
+# ---------------------------------------------------------------------------
+
+
+def _group_push(sender: str, payload: dict, message_id: str = "m1") -> dict:
+    return {
+        "data": {
+            "sender": sender,
+            "conv": {"type": 1, "target": "group1"},
+            "payload": payload,
+            "messageId": message_id,
+        }
+    }
+
+
+def _group_adapter(adapter, display_name: str = "") -> None:
+    adapter.wf_config.allowed_groups.add("group1")
+    adapter._owner_id = "owner1"
+    adapter._robot_display_name = display_name
+    adapter._access = adapter._build_access_policy()
+
+
+def _quote_payload(sender_id: str, text: str) -> dict:
+    quote = json.dumps({"quote": {"u": 123, "i": sender_id, "n": "Hermes"}}).encode()
+    return {
+        "type": 1,
+        "searchableContent": text,
+        "binaryContent": base64.b64encode(quote).decode(),
+    }
+
+
+@pytest.mark.asyncio
+async def test_fetch_owner_captures_display_name(adapter):
+    adapter._client.queue_success(
+        {"code": 0, "msg": "success", "result": {"owner": "owner1", "displayName": "机器人"}}
+    )
+    assert await adapter._fetch_owner() == "owner1"
+    assert adapter._robot_display_name == "机器人"
+
+
+@pytest.mark.asyncio
+async def test_group_mentioned_approve_is_normalized_to_command(adapter):
+    _group_adapter(adapter, display_name="机器人")
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push(
+            "member1",
+            {
+                "type": 1,
+                "searchableContent": "@机器人 /approve",
+                "mentionedType": 1,
+                "mentionedTarget": ["robot1"],
+            },
+            message_id="m4",
+        )
+    )
+
+    assert len(received) == 1
+    # Hermes' MessageEvent.is_command() only recognizes a leading "/".
+    assert received[0].text == "/approve"
+
+
+@pytest.mark.asyncio
+async def test_group_mentioned_approve_is_normalized_without_display_name(adapter):
+    _group_adapter(adapter)  # getProfile may have failed -> no display name
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push(
+            "member1",
+            {
+                "type": 1,
+                "searchableContent": "@机器人 /approve",
+                "mentionedType": 1,
+                "mentionedTarget": ["robot1"],
+            },
+            message_id="m5",
+        )
+    )
+
+    assert len(received) == 1
+    assert received[0].text == "/approve"
+
+
+@pytest.mark.asyncio
+async def test_group_bare_approve_allowed_while_approval_pending(adapter):
+    _group_adapter(adapter)
+    adapter._has_pending_approval = lambda source: True
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push(
+            "member1", {"type": 1, "searchableContent": "/approve"}, message_id="m6"
+        )
+    )
+
+    assert len(received) == 1
+    assert received[0].text == "/approve"
+
+
+@pytest.mark.asyncio
+async def test_group_bare_approve_dropped_without_pending_approval(adapter):
+    _group_adapter(adapter)
+    adapter._has_pending_approval = lambda source: False
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push(
+            "member1", {"type": 1, "searchableContent": "/approve"}, message_id="m7"
+        )
+    )
+
+    assert received == []
+
+
+@pytest.mark.asyncio
+async def test_group_other_commands_still_need_mention(adapter):
+    _group_adapter(adapter)
+    adapter._has_pending_approval = lambda source: True
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push("member1", {"type": 1, "searchableContent": "/new"}, message_id="m8")
+    )
+
+    assert received == []
+
+
+@pytest.mark.asyncio
+async def test_group_reply_to_bot_is_processed_without_mention(adapter):
+    _group_adapter(adapter)
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push(
+            "member1", _quote_payload("robot1", "继续吧"), message_id="m9"
+        )
+    )
+
+    assert len(received) == 1
+    assert received[0].text == "继续吧"
+
+
+@pytest.mark.asyncio
+async def test_group_reply_to_someone_else_still_needs_mention(adapter):
+    _group_adapter(adapter)
+    received = await _record_events(adapter)
+
+    await adapter._handle_push_message(
+        _group_push(
+            "member1", _quote_payload("other-user", "继续吧"), message_id="m10"
+        )
+    )
+
+    assert received == []
+
+
+def test_has_pending_approval_reads_hermes_store(adapter, monkeypatch):
+    approval_mod = types.ModuleType("tools.approval")
+    approval_mod.has_blocking_approval = lambda key: key == "expected-key"
+    monkeypatch.setitem(sys.modules, "tools", types.ModuleType("tools"))
+    monkeypatch.setitem(sys.modules, "tools.approval", approval_mod)
+    adapter._source_session_key = lambda source: "expected-key"
+
+    assert adapter._has_pending_approval(object()) is True
+
+    adapter._source_session_key = lambda source: "other-key"
+    assert adapter._has_pending_approval(object()) is False
+
+
+def test_has_pending_approval_unknown_when_key_unavailable(adapter, monkeypatch):
+    approval_mod = types.ModuleType("tools.approval")
+    approval_mod.has_blocking_approval = lambda key: True
+    monkeypatch.setitem(sys.modules, "tools", types.ModuleType("tools"))
+    monkeypatch.setitem(sys.modules, "tools.approval", approval_mod)
+
+    def _raise(source):
+        raise RuntimeError("no session store")
+
+    adapter._source_session_key = _raise
+    assert adapter._has_pending_approval(object()) is None
