@@ -525,10 +525,10 @@ robot.connect("机器人ID", "密钥");
 
 ## 相关项目
 
-- [野火 Agent 工具集（@wildfirechat/agent-toolkit）](https://github.com/wildfirechat/wf-robot-mcp-server.ts)
+- [野火 Agent 工具集（@wildfirechat/agent-toolkit）](https://github.com/wildfirechat/wf-agent-toolkit.ts)
   独立的 MCP / CLI 工具封装，面向支持 MCP 或 shell 的 Agent。
   Robot API 能力与 robot-gateway client SDK 重叠，不依赖 robot-gateway；额外提供 Server API 工具封装。
-  Gitee 镜像：https://gitee.com/wfchat/wf-robot-mcp-server.ts
+  Gitee 镜像：https://gitee.com/wfchat/wf-agent-toolkit.ts
 
 ## 许可证
 MIT。
